@@ -6,6 +6,16 @@ turns a large log into a compact operational summary: requests, transferred
 bytes, status and method counts, top paths, client addresses, and UTC-hour
 traffic.
 
+## Requirements
+
+MoonBit compiler `moonc` 1.0.0-rc1 or newer, with the matching `moon` CLI.
+Check your toolchain with:
+
+```bash
+moonc --version
+moon --version
+```
+
 ## Install
 
 The module is published on [mooncakes.io](https://mooncakes.io/docs/pei0331/moon-accesslog):
