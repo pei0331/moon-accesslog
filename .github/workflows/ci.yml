@@ -21,11 +21,24 @@ jobs:
             https://cli.moonbitlang.com/install/unix.sh -o install.sh
           bash install.sh
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Check formatting
+        run: moon fmt --check
+      - name: Check generated public interface is up to date
+        run: |
+          set -euxo pipefail
+          moon info
+          git diff --exit-code pkg.generated.mbti
       - name: Type check
         run: moon check
       - name: Run tests
         run: moon test
       - name: Run CLI example
         run: moon run cmd/main -- examples/access.log
+      - name: Run multi-timezone byte accounting example
+        run: |
+          set -euxo pipefail
+          moon run cmd/main -- --json examples/multi-timezone.log | tee /tmp/tz.json
+          grep -q '"total_bytes":6000000000' /tmp/tz.json
+          grep -q '"23/Sep/2026:09:00":3' /tmp/tz.json
       - name: Build native target
         run: moon build --target native

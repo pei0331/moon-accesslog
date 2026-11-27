@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.3 - 2026-11-27
+
+### Added
+
+- `examples/multi-timezone.log`, a runnable example whose expected output is one
+  shared UTC hour bucket for three different offsets and a
+  `Transferred bytes: 6000000000` total, documented in the README.
+
+### CI
+
+- Restored the `moon fmt --check` step, added a generated-interface drift check
+  for `pkg.generated.mbti`, and asserted the multi-timezone byte-accounting
+  totals on every push and pull request.
+
 ## 0.4.2 - 2026-11-27
 
 ### Fixed

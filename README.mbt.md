@@ -37,6 +37,19 @@ moon run cmd/main -- --markdown --top 5 examples/access.log
 moon run cmd/main -- --ndjson examples/access.log
 ```
 
+`examples/multi-timezone.log` demonstrates the timezone and large-response
+behaviour. It records the same instant from servers in `+0000`, `+0100` and
+`+0800`, with two `1500000000`-byte responses and one `3000000000`-byte
+response:
+
+```bash
+moon run cmd/main -- examples/multi-timezone.log
+```
+
+The report counts all three requests once in `23/Sep/2026:09:00` under
+`Requests by hour (UTC)` and reports `Transferred bytes: 6000000000`, which
+would be a negative total, or a rejected record, under 32-bit counters.
+
 Malformed records are counted and skipped, while valid lines still contribute
 to the report. The first release loads the selected file into memory before
 analysis; it is intended for operational log files, not unbounded streams.
