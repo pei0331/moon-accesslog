@@ -66,6 +66,39 @@ test "UTC buckets roll over across day boundaries" {
 ///|
 
 ///|
+test "text report lists every hour bucket in chronological order" {
+  let parts : Array[String] = []
+  let mut expected = ""
+  let mut hour = 0
+  while hour < 24 {
+    let label = if hour < 10 {
+      "0" + hour.to_string()
+    } else {
+      hour.to_string()
+    }
+    parts.push(
+      "10.0.0.1 - - [30/Sep/2026:\{label}:00:00 +0000] \"GET /a HTTP/1.1\" 200 1",
+    )
+    expected = expected + "  30/Sep/2026:\{label}:00: 1\n"
+    hour += 1
+  }
+  // Two more buckets on the next day, so the log spans more than the 24 rows
+  // the top-N renderers are limited to.
+  for label in ["00", "01"] {
+    parts.push(
+      "10.0.0.2 - - [01/Oct/2026:\{label}:00:00 +0000] \"GET /a HTTP/1.1\" 200 1",
+    )
+    expected = expected + "  01/Oct/2026:\{label}:00: 1\n"
+  }
+  let report = @moon-accesslog.analyze(parts.join("\n"))
+  assert_eq(report.requests, 26)
+  assert_eq(report.hourly_counts.length(), 26)
+  let text = report.to_text()
+  assert_true(text.contains("Requests by hour (UTC)\n" + expected))
+  assert_true(text.has_suffix(expected))
+} ///|
+
+///|
 test "negative and half-hour offsets normalize into one UTC bucket" {
   let source = "127.0.0.1 - - [10/Oct/2000:13:30:00 +0000] \"GET /a HTTP/1.1\" 200 1\n127.0.0.2 - - [10/Oct/2000:08:00:00 -0530] \"GET /b HTTP/1.1\" 200 2\n127.0.0.3 - - [10/Oct/2000:19:15:00 +0545] \"GET /c HTTP/1.1\" 200 3"
   let report = @moon-accesslog.analyze(source)

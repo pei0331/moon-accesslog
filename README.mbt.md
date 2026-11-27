@@ -106,6 +106,10 @@ and buckets roll over correctly across day, month and year boundaries. Reports
 label this dimension `Requests by hour (UTC)` and `utc_hour`. Timestamps that
 cannot be parsed keep their raw local hour so their records are still counted.
 
+The text report lists every UTC hour bucket in chronological order rather than a
+top-N slice, so logs spanning more than 24 hours cannot hide traffic behind the
+row limit. JSON and CSV output already emitted every bucket.
+
 Byte counters are 64-bit. `AccessRecord.bytes`, `Report.total_bytes`,
 `Report.route_bytes_counts`, `Report::average_bytes`, `Report::largest_routes`
 and `EndpointSummary.total_bytes`/`average_bytes` are `Int64`, so a single

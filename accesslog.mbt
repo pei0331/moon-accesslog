@@ -131,7 +131,7 @@ pub fn Report::to_text(self : Report, top~ : Int32 = 10) -> String {
   out = out + "\nTop referrers\n"
   out = out + render_string_counts(self.referrer_counts, limit)
   out = out + "\nRequests by hour (UTC)\n"
-  out = out + render_string_counts(self.hourly_counts, 24)
+  out = out + render_hour_counts(self.hourly_counts)
   out
 }
 
@@ -443,6 +443,47 @@ fn render_json_int_counts(counts : Map[Int32, Int32]) -> String {
     out = out + "\"\{entry.0}\":\{entry.1}"
   }
   out + "}"
+}
+
+///|
+fn render_hour_counts(counts : Map[String, Int32]) -> String {
+  let entries : Array[(String, Int32)] = []
+  for key, value in counts {
+    entries.push((key, value))
+  }
+  // Chronological order, and never truncated. Hour keys carry a
+  // dd/Mon/yyyy:HH prefix, so a plain string compare would interleave days
+  // across months and years; the bucket is parsed back to epoch seconds
+  // instead. Fallback buckets that cannot be parsed keep a stable suffix.
+  entries.sort_by(fn(a, b) {
+    match (hour_sort_key(a.0), hour_sort_key(b.0)) {
+      (Some(x), Some(y)) =>
+        if x < y {
+          -1
+        } else if x > y {
+          1
+        } else {
+          a.0.compare(b.0)
+        }
+      (Some(_), None) => -1
+      (None, Some(_)) => 1
+      (None, None) => a.0.compare(b.0)
+    }
+  })
+  let mut out = ""
+  for _, entry in entries {
+    out = out + "  \{entry.0}: \{entry.1}\n"
+  }
+  if entries.is_empty() {
+    out + "  (none)\n"
+  } else {
+    out
+  }
+}
+
+///|
+fn hour_sort_key(hour : String) -> Int64? {
+  epoch_seconds(hour + ":00 +0000")
 }
 
 ///|

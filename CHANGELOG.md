@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.4 - 2026-11-27
+
+### Fixed
+
+- The text report rendered `Requests by hour (UTC)` through the top-N renderer,
+  which ordered buckets by request count and stopped after 24 rows. Logs spanning
+  more than 24 hours therefore dropped whole hours from the visible report, the
+  same undercounting class as the timezone finding. Hour buckets are now always
+  listed, in chronological order derived from epoch seconds rather than a lexical
+  compare that would interleave days across months and years.
+
 ## 0.4.3 - 2026-11-27
 
 ### Added
