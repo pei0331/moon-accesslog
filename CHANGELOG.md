@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.5 - 2026-11-27
+
+### Changed
+
+- Document the minimum `moonc` version (`1.0.0-rc1`) in the module README so
+  the acceptance toolchain requirement is explicit and reproducible.
+
 ## 0.4.4 - 2026-11-27
 
 ### Fixed
