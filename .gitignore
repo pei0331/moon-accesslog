@@ -2,3 +2,10 @@ _build/
 .mooncakes/
 .DS_Store
 Thumbs.db
+_fmtcheck/
+_fmtcmd/
+var_*.log
+var_*.json
+var_*.py
+var_*.html
+trace.json

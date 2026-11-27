@@ -4,27 +4,27 @@ pub struct MetricFinding {
   code : String
   severity : String
   message : String
-  value : Int
+  value : Int32
 }
 
 ///|
 /// A compact route-level summary for dashboards and endpoint reviews.
 pub struct EndpointSummary {
   route : String
-  requests : Int
-  errors : Int
-  total_bytes : Int
-  error_rate_percent : Int
-  average_bytes : Int
-  depth : Int
+  requests : Int32
+  errors : Int32
+  total_bytes : Int64
+  error_rate_percent : Int32
+  average_bytes : Int64
+  depth : Int32
 }
 
 ///|
 /// Return the most frequent User-Agent values.
 pub fn Report::top_user_agents(
   self : Report,
-  limit : Int,
-) -> Array[(String, Int)] {
+  limit : Int32,
+) -> Array[(String, Int32)] {
   take_string_counts(self.user_agent_counts, limit)
 }
 
@@ -32,8 +32,8 @@ pub fn Report::top_user_agents(
 /// Return the most frequent referrer values.
 pub fn Report::top_referrers(
   self : Report,
-  limit : Int,
-) -> Array[(String, Int)] {
+  limit : Int32,
+) -> Array[(String, Int32)] {
   take_string_counts(self.referrer_counts, limit)
 }
 
@@ -41,8 +41,8 @@ pub fn Report::top_referrers(
 /// Return query parameter names, independent of their values.
 pub fn Report::top_query_keys(
   self : Report,
-  limit : Int,
-) -> Array[(String, Int)] {
+  limit : Int32,
+) -> Array[(String, Int32)] {
   take_string_counts(self.query_key_counts, limit)
 }
 
@@ -50,15 +50,15 @@ pub fn Report::top_query_keys(
 /// Return protocol usage counts ranked by frequency.
 pub fn Report::top_protocols(
   self : Report,
-  limit : Int,
-) -> Array[(String, Int)] {
+  limit : Int32,
+) -> Array[(String, Int32)] {
   take_string_counts(self.protocol_counts, limit)
 }
 
 ///|
 /// Count requests by route depth, where `/a/b` has depth two.
-pub fn Report::route_depth_counts(self : Report) -> Map[Int, Int] {
-  let result : Map[Int, Int] = Map([])
+pub fn Report::route_depth_counts(self : Report) -> Map[Int32, Int32] {
+  let result : Map[Int32, Int32] = Map([])
   for route, count in self.route_counts {
     let depth = route_depth(route)
     let current = match result.get(depth) {
@@ -72,8 +72,8 @@ pub fn Report::route_depth_counts(self : Report) -> Map[Int, Int] {
 
 ///|
 /// Count requests by broad operational class.
-pub fn Report::request_class_counts(self : Report) -> Map[String, Int] {
-  let result : Map[String, Int] = Map([])
+pub fn Report::request_class_counts(self : Report) -> Map[String, Int32] {
+  let result : Map[String, Int32] = Map([])
   for status, count in self.status_counts {
     let class = request_class(status)
     let current = match result.get(class) {
@@ -87,7 +87,7 @@ pub fn Report::request_class_counts(self : Report) -> Map[String, Int] {
 
 ///|
 /// Return the percentage represented by one status class.
-pub fn Report::status_class_percent(self : Report, class : String) -> Int {
+pub fn Report::status_class_percent(self : Report, class : String) -> Int32 {
   let count = match self.status_class_counts().get(class) {
     Some(value) => value
     None => 0
@@ -101,7 +101,7 @@ pub fn Report::status_class_percent(self : Report, class : String) -> Int {
 
 ///|
 /// Return the percentage of requests carrying a query string.
-pub fn Report::query_request_percent(self : Report) -> Int {
+pub fn Report::query_request_percent(self : Report) -> Int32 {
   let with_query = self.query_requests
   if self.requests == 0 {
     0
@@ -112,17 +112,17 @@ pub fn Report::query_request_percent(self : Report) -> Int {
 
 ///|
 /// Return the average response size in bytes.
-pub fn Report::average_bytes(self : Report) -> Int {
+pub fn Report::average_bytes(self : Report) -> Int64 {
   if self.requests == 0 {
-    0
+    0L
   } else {
-    self.total_bytes / self.requests
+    self.total_bytes / self.requests.to_int64()
   }
 }
 
 ///|
 /// Return the ratio of malformed lines among all non-empty input lines.
-pub fn Report::invalid_rate_percent(self : Report) -> Int {
+pub fn Report::invalid_rate_percent(self : Report) -> Int32 {
   if self.total_lines == 0 {
     0
   } else {
@@ -134,7 +134,7 @@ pub fn Report::invalid_rate_percent(self : Report) -> Int {
 /// Return a stable route-level summary sorted by request count.
 pub fn Report::endpoint_summaries(
   self : Report,
-  limit : Int,
+  limit : Int32,
 ) -> Array[EndpointSummary] {
   let ranked = take_string_counts(self.route_counts, limit)
   let result : Array[EndpointSummary] = []
@@ -151,9 +151,9 @@ pub fn Report::endpoint_summaries(
       total_bytes: bytes,
       error_rate_percent: rate,
       average_bytes: if requests == 0 {
-        0
+        0L
       } else {
-        bytes / requests
+        bytes / requests.to_int64()
       },
       depth: route_depth(route),
     })
@@ -230,7 +230,7 @@ pub fn Report::to_prometheus(self : Report, prefix : String) -> String {
 
 ///|
 /// Render a compact Markdown report for issue comments and release notes.
-pub fn Report::to_markdown(self : Report, top? : Int = 10) -> String {
+pub fn Report::to_markdown(self : Report, top~ : Int32 = 10) -> String {
   let limit = if top < 0 { 0 } else { top }
   let mut out = "# Access log report\n\n"
   out = out + "| Metric | Value |\n| --- | ---: |\n"
@@ -301,7 +301,7 @@ fn query_key(part : String) -> String {
 }
 
 ///|
-fn route_depth(route : String) -> Int {
+fn route_depth(route : String) -> Int32 {
   let mut depth = 0
   for ch in route.to_array() {
     if ch == '/' {
@@ -316,7 +316,7 @@ fn route_depth(route : String) -> Int {
 }
 
 ///|
-fn request_class(status : Int) -> String {
+fn request_class(status : Int32) -> String {
   if status >= 200 && status < 300 {
     "success"
   } else if status >= 300 && status < 400 {
@@ -331,7 +331,7 @@ fn request_class(status : Int) -> String {
 }
 
 ///|
-fn route_error_count(report : Report, route : String) -> Int {
+fn route_error_count(report : Report, route : String) -> Int32 {
   match report.route_error_counts.get(route) {
     Some(value) => value
     None => 0
@@ -339,10 +339,10 @@ fn route_error_count(report : Report, route : String) -> Int {
 }
 
 ///|
-fn route_bytes(report : Report, route : String) -> Int {
+fn route_bytes(report : Report, route : String) -> Int64 {
   match report.route_bytes_counts.get(route) {
     Some(value) => value
-    None => 0
+    None => 0L
   }
 }
 
@@ -376,7 +376,7 @@ fn is_metric_char(ch : Char) -> Bool {
 fn render_prometheus_map(
   prefix : String,
   metric : String,
-  counts : Map[Int, Int],
+  counts : Map[Int32, Int32],
 ) -> String {
   let mut out = ""
   for _, entry in sorted_int_entries(counts) {
@@ -388,8 +388,8 @@ fn render_prometheus_map(
 ///|
 fn markdown_counts(
   heading : String,
-  counts : Map[String, Int],
-  limit : Int,
+  counts : Map[String, Int32],
+  limit : Int32,
 ) -> String {
   let mut out = heading + "\n\n| Key | Count |\n| --- | ---: |\n"
   let mut index = 0
@@ -403,8 +403,8 @@ fn markdown_counts(
 }
 
 ///|
-fn sorted_int_entries(counts : Map[Int, Int]) -> Array[(Int, Int)] {
-  let entries : Array[(Int, Int)] = []
+fn sorted_int_entries(counts : Map[Int32, Int32]) -> Array[(Int32, Int32)] {
+  let entries : Array[(Int32, Int32)] = []
   for key, value in counts {
     entries.push((key, value))
   }

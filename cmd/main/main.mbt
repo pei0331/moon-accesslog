@@ -11,9 +11,9 @@ fn main {
   let mut http_method : String? = None
   let mut path_prefix : String? = None
   let mut address : String? = None
-  let mut status_min : Int? = None
-  let mut status_max : Int? = None
-  let mut max_error_rate : Int? = None
+  let mut status_min : Int32? = None
+  let mut status_max : Int32? = None
+  let mut max_error_rate : Int32? = None
   let mut hour_prefix : String? = None
   let mut i = 1
   while i < args.length() {
@@ -179,7 +179,7 @@ fn fail(message : String) -> Unit {
 }
 
 ///|
-fn parse_status(value : String, flag : String) -> Int {
+fn parse_status(value : String, flag : String) -> Int32 {
   @string.parse_int(value) catch {
     _ => {
       fail("\{flag} expects an integer status code")

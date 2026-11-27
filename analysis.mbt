@@ -4,8 +4,8 @@ pub struct AnalyzeOptions {
   http_method : String?
   path_prefix : String?
   address : String?
-  status_min : Int?
-  status_max : Int?
+  status_min : Int32?
+  status_max : Int32?
   hour_prefix : String?
 }
 
@@ -28,8 +28,8 @@ pub fn AnalyzeOptions::from(
   http_method : String?,
   path_prefix : String?,
   address : String?,
-  status_min : Int?,
-  status_max : Int?,
+  status_min : Int32?,
+  status_max : Int32?,
 ) -> AnalyzeOptions {
   AnalyzeOptions::{
     http_method,
@@ -42,7 +42,9 @@ pub fn AnalyzeOptions::from(
 }
 
 ///|
-/// Restrict analysis to records whose timestamp starts with a UTC hour prefix.
+/// Restrict analysis to records whose UTC-normalized timestamp starts with the
+/// given prefix. Offsets such as `+0800` are converted first, so records from
+/// different server time zones land in the same bucket.
 pub fn AnalyzeOptions::with_hour_prefix(
   self : AnalyzeOptions,
   hour_prefix : String?,
@@ -80,7 +82,7 @@ pub struct Analyzer {
 ///|
 /// Create an incremental analyzer.
 pub fn Analyzer::new(options : AnalyzeOptions) -> Analyzer {
-  Analyzer::{ options, report: empty_report() }
+  Analyzer::{ options, report: empty_report(), }
 }
 
 ///|
@@ -127,7 +129,7 @@ fn empty_report() -> Report {
     invalid_lines: 0,
     filtered_lines: 0,
     requests: 0,
-    total_bytes: 0,
+    total_bytes: 0L,
     query_requests: 0,
     status_counts: Map([]),
     method_counts: Map([]),
@@ -167,7 +169,7 @@ fn matches_options(options : AnalyzeOptions, record : AccessRecord) -> Bool {
     None => true
   }
   let hour_matches = match options.hour_prefix {
-    Some(value) => record.timestamp.has_prefix(value)
+    Some(value) => utc_timestamp(record.timestamp).has_prefix(value)
     None => true
   }
   method_matches &&
@@ -189,7 +191,7 @@ fn add_record(report : Report, record : AccessRecord) -> Report {
   increment(report.method_counts, record.http_method)
   increment(report.path_counts, record.path)
   increment(report.route_counts, record.route)
-  increment_by(report.route_bytes_counts, record.route, record.bytes)
+  increment_by64(report.route_bytes_counts, record.route, record.bytes)
   if record.status >= 400 {
     increment(report.route_error_counts, record.route)
   }
@@ -209,7 +211,7 @@ fn add_record(report : Report, record : AccessRecord) -> Report {
 
 ///|
 /// Number of successful (2xx and 3xx) requests.
-pub fn Report::success_requests(self : Report) -> Int {
+pub fn Report::success_requests(self : Report) -> Int32 {
   let mut total = 0
   for status, count in self.status_counts {
     if status >= 200 && status < 400 {
@@ -221,7 +223,7 @@ pub fn Report::success_requests(self : Report) -> Int {
 
 ///|
 /// Number of client failures (4xx).
-pub fn Report::client_error_requests(self : Report) -> Int {
+pub fn Report::client_error_requests(self : Report) -> Int32 {
   let mut total = 0
   for status, count in self.status_counts {
     if status >= 400 && status < 500 {
@@ -233,7 +235,7 @@ pub fn Report::client_error_requests(self : Report) -> Int {
 
 ///|
 /// Number of server failures (5xx and above).
-pub fn Report::server_error_requests(self : Report) -> Int {
+pub fn Report::server_error_requests(self : Report) -> Int32 {
   let mut total = 0
   for status, count in self.status_counts {
     if status >= 500 {
@@ -245,7 +247,7 @@ pub fn Report::server_error_requests(self : Report) -> Int {
 
 ///|
 /// Successful request percentage rounded down to a whole number.
-pub fn Report::success_rate_percent(self : Report) -> Int {
+pub fn Report::success_rate_percent(self : Report) -> Int32 {
   if self.requests == 0 {
     0
   } else {
@@ -255,7 +257,10 @@ pub fn Report::success_rate_percent(self : Report) -> Int {
 
 ///|
 /// Return whether the report is within an inclusive error-rate budget.
-pub fn Report::is_healthy(self : Report, max_error_rate_percent : Int) -> Bool {
+pub fn Report::is_healthy(
+  self : Report,
+  max_error_rate_percent : Int32,
+) -> Bool {
   self.error_rate_percent() <= max_error_rate_percent
 }
 
@@ -279,25 +284,14 @@ pub fn Report::merge(self : Report, other : Report) -> Report {
   merge_string_counts(self.query_key_counts, other.query_key_counts)
   merge_string_counts(self.protocol_counts, other.protocol_counts)
   merge_string_counts(self.route_error_counts, other.route_error_counts)
-  merge_string_counts(self.route_bytes_counts, other.route_bytes_counts)
+  merge_int64_counts(self.route_bytes_counts, other.route_bytes_counts)
   self
 }
 
 ///|
-fn merge_int_counts(target : Map[Int, Int], source : Map[Int, Int]) -> Unit {
-  for key, value in source {
-    let current = match target.get(key) {
-      Some(existing) => existing
-      None => 0
-    }
-    target[key] = current + value
-  }
-}
-
-///|
-fn merge_string_counts(
-  target : Map[String, Int],
-  source : Map[String, Int],
+fn merge_int_counts(
+  target : Map[Int32, Int32],
+  source : Map[Int32, Int32],
 ) -> Unit {
   for key, value in source {
     let current = match target.get(key) {
@@ -309,9 +303,37 @@ fn merge_string_counts(
 }
 
 ///|
+fn merge_string_counts(
+  target : Map[String, Int32],
+  source : Map[String, Int32],
+) -> Unit {
+  for key, value in source {
+    let current = match target.get(key) {
+      Some(existing) => existing
+      None => 0
+    }
+    target[key] = current + value
+  }
+}
+
+///|
+fn merge_int64_counts(
+  target : Map[String, Int64],
+  source : Map[String, Int64],
+) -> Unit {
+  for key, value in source {
+    let current = match target.get(key) {
+      Some(existing) => existing
+      None => 0L
+    }
+    target[key] = current + value
+  }
+}
+
+///|
 /// Return counts grouped into HTTP status classes such as `2xx` and `5xx`.
-pub fn Report::status_class_counts(self : Report) -> Map[String, Int] {
-  let result : Map[String, Int] = Map([])
+pub fn Report::status_class_counts(self : Report) -> Map[String, Int32] {
+  let result : Map[String, Int32] = Map([])
   for status, count in self.status_counts {
     let class = status_class(status)
     let current = match result.get(class) {
@@ -324,7 +346,7 @@ pub fn Report::status_class_counts(self : Report) -> Map[String, Int] {
 }
 
 ///|
-fn status_class(status : Int) -> String {
+fn status_class(status : Int32) -> String {
   if status >= 100 && status < 200 {
     "1xx"
   } else if status >= 200 && status < 300 {
@@ -342,13 +364,19 @@ fn status_class(status : Int) -> String {
 
 ///|
 /// Return the most frequent paths, sorted by count then path.
-pub fn Report::top_paths(self : Report, limit : Int) -> Array[(String, Int)] {
+pub fn Report::top_paths(
+  self : Report,
+  limit : Int32,
+) -> Array[(String, Int32)] {
   take_string_counts(self.path_counts, limit)
 }
 
 ///|
 /// Return the most frequent routes with query strings removed.
-pub fn Report::top_routes(self : Report, limit : Int) -> Array[(String, Int)] {
+pub fn Report::top_routes(
+  self : Report,
+  limit : Int32,
+) -> Array[(String, Int32)] {
   take_string_counts(self.route_counts, limit)
 }
 
@@ -356,19 +384,19 @@ pub fn Report::top_routes(self : Report, limit : Int) -> Array[(String, Int)] {
 /// Return the most frequent client addresses.
 pub fn Report::top_addresses(
   self : Report,
-  limit : Int,
-) -> Array[(String, Int)] {
+  limit : Int32,
+) -> Array[(String, Int32)] {
   take_string_counts(self.address_counts, limit)
 }
 
 ///|
 fn take_string_counts(
-  counts : Map[String, Int],
-  limit : Int,
-) -> Array[(String, Int)] {
+  counts : Map[String, Int32],
+  limit : Int32,
+) -> Array[(String, Int32)] {
   let entries = sorted_string_counts(counts)
   let actual_limit = if limit < 0 { 0 } else { limit }
-  let result : Array[(String, Int)] = []
+  let result : Array[(String, Int32)] = []
   let mut index = 0
   for entry in entries {
     if index < actual_limit {
@@ -380,8 +408,8 @@ fn take_string_counts(
 }
 
 ///|
-fn sorted_string_counts(counts : Map[String, Int]) -> Array[(String, Int)] {
-  let entries : Array[(String, Int)] = []
+fn sorted_string_counts(counts : Map[String, Int32]) -> Array[(String, Int32)] {
+  let entries : Array[(String, Int32)] = []
   for key, value in counts {
     entries.push((key, value))
   }

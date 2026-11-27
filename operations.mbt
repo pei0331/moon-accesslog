@@ -1,12 +1,12 @@
 ///|
 /// A service-level objective snapshot derived from one report.
 pub struct SloSnapshot {
-  availability_percent : Int
-  error_budget_percent : Int
-  invalid_input_percent : Int
-  query_request_percent : Int
-  total_requests : Int
-  server_errors : Int
+  availability_percent : Int32
+  error_budget_percent : Int32
+  invalid_input_percent : Int32
+  query_request_percent : Int32
+  total_requests : Int32
+  server_errors : Int32
 }
 
 ///|
@@ -26,8 +26,8 @@ pub fn Report::slo_snapshot(self : Report) -> SloSnapshot {
 /// Check both an error-rate and malformed-input budget.
 pub fn Report::within_budgets(
   self : Report,
-  max_error_rate_percent : Int,
-  max_invalid_rate_percent : Int,
+  max_error_rate_percent : Int32,
+  max_invalid_rate_percent : Int32,
 ) -> Bool {
   self.error_rate_percent() <= max_error_rate_percent &&
   self.invalid_rate_percent() <= max_invalid_rate_percent
@@ -35,25 +35,25 @@ pub fn Report::within_budgets(
 
 ///|
 /// Return the number of distinct user agents.
-pub fn Report::unique_user_agent_count(self : Report) -> Int {
+pub fn Report::unique_user_agent_count(self : Report) -> Int32 {
   map_cardinality(self.user_agent_counts)
 }
 
 ///|
 /// Return the number of distinct referrers.
-pub fn Report::unique_referrer_count(self : Report) -> Int {
+pub fn Report::unique_referrer_count(self : Report) -> Int32 {
   map_cardinality(self.referrer_counts)
 }
 
 ///|
 /// Return the number of distinct query parameter names.
-pub fn Report::unique_query_key_count(self : Report) -> Int {
+pub fn Report::unique_query_key_count(self : Report) -> Int32 {
   map_cardinality(self.query_key_counts)
 }
 
 ///|
 /// Return the number of protocols observed.
-pub fn Report::unique_protocol_count(self : Report) -> Int {
+pub fn Report::unique_protocol_count(self : Report) -> Int32 {
   map_cardinality(self.protocol_counts)
 }
 
@@ -61,8 +61,8 @@ pub fn Report::unique_protocol_count(self : Report) -> Int {
 /// Return the number of routes whose error rate exceeds a threshold.
 pub fn Report::unhealthy_route_count(
   self : Report,
-  threshold_percent : Int,
-) -> Int {
+  threshold_percent : Int32,
+) -> Int32 {
   let mut total = 0
   for route, requests in self.route_counts {
     let errors = match self.route_error_counts.get(route) {
@@ -80,9 +80,9 @@ pub fn Report::unhealthy_route_count(
 /// Return routes ranked by error count, then route name.
 pub fn Report::top_error_routes(
   self : Report,
-  limit : Int,
-) -> Array[(String, Int)] {
-  let entries : Array[(String, Int)] = []
+  limit : Int32,
+) -> Array[(String, Int32)] {
+  let entries : Array[(String, Int32)] = []
   for route, count in self.route_error_counts {
     entries.push((route, count))
   }
@@ -102,9 +102,9 @@ pub fn Report::top_error_routes(
 /// Return routes ranked by transferred bytes.
 pub fn Report::largest_routes(
   self : Report,
-  limit : Int,
-) -> Array[(String, Int)] {
-  let entries : Array[(String, Int)] = []
+  limit : Int32,
+) -> Array[(String, Int64)] {
+  let entries : Array[(String, Int64)] = []
   for route, bytes in self.route_bytes_counts {
     entries.push((route, bytes))
   }
@@ -122,7 +122,7 @@ pub fn Report::largest_routes(
 
 ///|
 /// Return the percentage of requests at one route depth.
-pub fn Report::route_depth_percent(self : Report, depth : Int) -> Int {
+pub fn Report::route_depth_percent(self : Report, depth : Int32) -> Int32 {
   let count = match self.route_depth_counts().get(depth) {
     Some(value) => value
     None => 0
@@ -158,7 +158,7 @@ pub fn Report::to_summary_json(self : Report) -> String {
 }
 
 ///|
-fn[K] map_cardinality(counts : Map[K, Int]) -> Int {
+fn[K] map_cardinality(counts : Map[K, Int32]) -> Int32 {
   let mut total = 0
   for _, _ in counts {
     total += 1
@@ -167,11 +167,11 @@ fn[K] map_cardinality(counts : Map[K, Int]) -> Int {
 }
 
 ///|
-fn take_entries(
-  entries : Array[(String, Int)],
-  limit : Int,
-) -> Array[(String, Int)] {
-  let result : Array[(String, Int)] = []
+fn[K] take_entries(
+  entries : Array[(String, K)],
+  limit : Int32,
+) -> Array[(String, K)] {
+  let result : Array[(String, K)] = []
   let actual_limit = if limit < 0 { 0 } else { limit }
   let mut index = 0
   for entry in entries {

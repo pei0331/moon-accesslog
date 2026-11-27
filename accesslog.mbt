@@ -8,8 +8,8 @@ pub struct AccessRecord {
   route : String
   query : String
   protocol : String
-  status : Int
-  bytes : Int
+  status : Int32
+  bytes : Int64
   referrer : String
   user_agent : String
 }
@@ -17,24 +17,24 @@ pub struct AccessRecord {
 ///|
 /// Aggregate report for valid and malformed log lines.
 pub struct Report {
-  mut total_lines : Int
-  mut invalid_lines : Int
-  mut filtered_lines : Int
-  mut requests : Int
-  mut total_bytes : Int
-  mut query_requests : Int
-  status_counts : Map[Int, Int]
-  method_counts : Map[String, Int]
-  path_counts : Map[String, Int]
-  address_counts : Map[String, Int]
-  hourly_counts : Map[String, Int]
-  route_counts : Map[String, Int]
-  user_agent_counts : Map[String, Int]
-  referrer_counts : Map[String, Int]
-  query_key_counts : Map[String, Int]
-  protocol_counts : Map[String, Int]
-  route_error_counts : Map[String, Int]
-  route_bytes_counts : Map[String, Int]
+  mut total_lines : Int32
+  mut invalid_lines : Int32
+  mut filtered_lines : Int32
+  mut requests : Int32
+  mut total_bytes : Int64
+  mut query_requests : Int32
+  status_counts : Map[Int32, Int32]
+  method_counts : Map[String, Int32]
+  path_counts : Map[String, Int32]
+  address_counts : Map[String, Int32]
+  hourly_counts : Map[String, Int32]
+  route_counts : Map[String, Int32]
+  user_agent_counts : Map[String, Int32]
+  referrer_counts : Map[String, Int32]
+  query_key_counts : Map[String, Int32]
+  protocol_counts : Map[String, Int32]
+  route_error_counts : Map[String, Int32]
+  route_bytes_counts : Map[String, Int64]
 }
 
 ///|
@@ -64,13 +64,15 @@ pub fn parse_line(line : String) -> AccessRecord? {
     return None
   }
   let byte_count = if tokens.length() > 6 && tokens[6] != "-" {
-    let parsed = @string.parse_int(tokens[6]) catch { _ => return None }
-    if parsed < 0 {
+    // Byte fields are parsed as `Int64`: response sizes above `2^31 - 1` bytes
+    // are common for downloads, and 32-bit parsing would reject the whole line.
+    let parsed = @string.parse_int64(tokens[6]) catch { _ => return None }
+    if parsed < 0L {
       return None
     }
     parsed
   } else {
-    0
+    0L
   }
   let referrer = if tokens.length() > 7 { tokens[7] } else { "-" }
   let user_agent = if tokens.length() > 8 { tokens[8] } else { "-" }
@@ -99,7 +101,7 @@ pub fn analyze(source : String) -> Report {
 
 ///|
 /// Render the report as stable plain text.
-pub fn Report::to_text(self : Report, top? : Int = 10) -> String {
+pub fn Report::to_text(self : Report, top~ : Int32 = 10) -> String {
   let limit = if top < 0 { 0 } else { top }
   let mut out = "Access log summary\n"
   out = out +
@@ -128,7 +130,7 @@ pub fn Report::to_text(self : Report, top? : Int = 10) -> String {
   out = out + render_string_counts(self.user_agent_counts, limit)
   out = out + "\nTop referrers\n"
   out = out + render_string_counts(self.referrer_counts, limit)
-  out = out + "\nRequests by UTC hour\n"
+  out = out + "\nRequests by hour (UTC)\n"
   out = out + render_string_counts(self.hourly_counts, 24)
   out
 }
@@ -198,13 +200,13 @@ pub fn Report::to_csv(self : Report) -> String {
   out = out + render_csv_string_counts("query_key", self.query_key_counts)
   out = out + render_csv_string_counts("protocol", self.protocol_counts)
   out = out + render_csv_string_counts("route_error", self.route_error_counts)
-  out = out + render_csv_string_counts("route_bytes", self.route_bytes_counts)
+  out = out + render_csv_int64_counts("route_bytes", self.route_bytes_counts)
   out + render_csv_string_counts("utc_hour", self.hourly_counts)
 }
 
 ///|
 /// Number of valid requests with a 4xx or 5xx status code.
-pub fn Report::error_requests(self : Report) -> Int {
+pub fn Report::error_requests(self : Report) -> Int32 {
   let mut total = 0
   for status, count in self.status_counts {
     if status >= 400 {
@@ -216,7 +218,7 @@ pub fn Report::error_requests(self : Report) -> Int {
 
 ///|
 /// Error percentage rounded down to a whole number.
-pub fn Report::error_rate_percent(self : Report) -> Int {
+pub fn Report::error_rate_percent(self : Report) -> Int32 {
   if self.requests == 0 {
     0
   } else {
@@ -226,7 +228,7 @@ pub fn Report::error_rate_percent(self : Report) -> Int {
 
 ///|
 /// Number of distinct request paths in valid records.
-pub fn Report::unique_path_count(self : Report) -> Int {
+pub fn Report::unique_path_count(self : Report) -> Int32 {
   let mut total = 0
   for _, _ in self.path_counts {
     total += 1
@@ -327,21 +329,6 @@ fn balanced_delimiters(line : String) -> Bool {
 }
 
 ///|
-fn hour_bucket(timestamp : String) -> String {
-  let chars = timestamp.to_array()
-  let mut colon = 0
-  while colon < chars.length() && chars[colon] != ':' {
-    colon += 1
-  }
-  if colon + 3 > chars.length() {
-    return ""
-  }
-  let day = String::from_array(chars[0:colon])
-  let hour = String::from_array(chars[colon + 1:colon + 3])
-  "\{day}:\{hour}:00"
-}
-
-///|
 /// Split a request target into its route and query components.
 fn split_query(target : String) -> (String, String) {
   let chars = target.to_array()
@@ -357,7 +344,7 @@ fn split_query(target : String) -> (String, String) {
 }
 
 ///|
-fn[K : Eq + Hash] increment(counts : Map[K, Int], key : K) -> Unit {
+fn[K : Eq + Hash] increment(counts : Map[K, Int32], key : K) -> Unit {
   let current = match counts.get(key) {
     Some(value) => value
     None => 0
@@ -366,22 +353,24 @@ fn[K : Eq + Hash] increment(counts : Map[K, Int], key : K) -> Unit {
 }
 
 ///|
-/// Add an arbitrary amount to a grouped integer counter.
-fn[K : Eq + Hash] increment_by(
-  counts : Map[K, Int],
+/// Add an arbitrary amount to a grouped 64-bit counter. Byte totals use this
+/// helper because a 32-bit accumulator overflows after two multi-gigabyte
+/// responses.
+fn[K : Eq + Hash] increment_by64(
+  counts : Map[K, Int64],
   key : K,
-  amount : Int,
+  amount : Int64,
 ) -> Unit {
   let current = match counts.get(key) {
     Some(value) => value
-    None => 0
+    None => 0L
   }
   counts[key] = current + amount
 }
 
 ///|
-fn render_int_counts(counts : Map[Int, Int]) -> String {
-  let entries : Array[(Int, Int)] = []
+fn render_int_counts(counts : Map[Int32, Int32]) -> String {
+  let entries : Array[(Int32, Int32)] = []
   for key, value in counts {
     entries.push((key, value))
   }
@@ -402,8 +391,8 @@ fn render_int_counts(counts : Map[Int, Int]) -> String {
 }
 
 ///|
-fn render_string_counts(counts : Map[String, Int], limit : Int) -> String {
-  let entries : Array[(String, Int)] = []
+fn render_string_counts(counts : Map[String, Int32], limit : Int32) -> String {
+  let entries : Array[(String, Int32)] = []
   for key, value in counts {
     entries.push((key, value))
   }
@@ -432,8 +421,8 @@ fn render_string_counts(counts : Map[String, Int], limit : Int) -> String {
 }
 
 ///|
-fn render_json_int_counts(counts : Map[Int, Int]) -> String {
-  let entries : Array[(Int, Int)] = []
+fn render_json_int_counts(counts : Map[Int32, Int32]) -> String {
+  let entries : Array[(Int32, Int32)] = []
   for key, value in counts {
     entries.push((key, value))
   }
@@ -457,8 +446,8 @@ fn render_json_int_counts(counts : Map[Int, Int]) -> String {
 }
 
 ///|
-fn render_json_string_counts(counts : Map[String, Int]) -> String {
-  let entries : Array[(String, Int)] = []
+fn render_json_string_counts(counts : Map[String, Int32]) -> String {
+  let entries : Array[(String, Int32)] = []
   for key, value in counts {
     entries.push((key, value))
   }
@@ -513,8 +502,8 @@ fn csv_escape(value : String) -> String {
 }
 
 ///|
-fn render_csv_int_counts(metric : String, counts : Map[Int, Int]) -> String {
-  let entries : Array[(Int, Int)] = []
+fn render_csv_int_counts(metric : String, counts : Map[Int32, Int32]) -> String {
+  let entries : Array[(Int32, Int32)] = []
   for key, value in counts {
     entries.push((key, value))
   }
@@ -543,9 +532,32 @@ fn render_csv_int_counts(metric : String, counts : Map[Int, Int]) -> String {
 ///|
 fn render_csv_string_counts(
   metric : String,
-  counts : Map[String, Int],
+  counts : Map[String, Int32],
 ) -> String {
-  let entries : Array[(String, Int)] = []
+  let entries : Array[(String, Int32)] = []
+  for key, value in counts {
+    entries.push((key, value))
+  }
+  entries.sort_by(fn(a, b) { a.0.compare(b.0) })
+  let mut out = ""
+  for _, entry in entries {
+    out = out +
+      metric +
+      "," +
+      csv_escape(entry.0) +
+      "," +
+      entry.1.to_string() +
+      "\n"
+  }
+  out
+}
+
+///|
+fn render_csv_int64_counts(
+  metric : String,
+  counts : Map[String, Int64],
+) -> String {
+  let entries : Array[(String, Int64)] = []
   for key, value in counts {
     entries.push((key, value))
   }

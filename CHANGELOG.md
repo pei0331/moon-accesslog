@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.4.2 - 2026-11-27
+
+### Fixed
+
+- Hour aggregation is now normalized to UTC. Timestamps are parsed with their
+  numeric offset (`+0800`, `-0500`, `+0545`) and converted to UTC before the
+  hour bucket is derived, so records describing the same instant from servers in
+  different time zones are counted together instead of being split across
+  adjacent hour buckets and undercounted. The text report section is now
+  `Requests by hour (UTC)` and the CSV metric key is `utc_hour`.
+- Byte accounting no longer overflows or rejects valid records. Response sizes
+  are parsed and accumulated as `Int64`, so a single record above
+  `2^31 - 1` bytes (for example `3000000000`) is accepted instead of being
+  dropped as invalid, and two `1500000000`-byte records now total `3000000000`
+  instead of a negative number.
+- `AnalyzeOptions::with_hour_prefix(...)` and CLI `--hour-prefix` now match
+  against the UTC-normalized timestamp instead of the raw offset-bearing text.
+- `Report::merge` sums 64-bit route byte counters, so parallel aggregation of
+  large logs keeps byte totals correct.
+
+### Changed
+
+- Public byte-typed values moved from `Int` to `Int64`:
+  `AccessRecord.bytes`, `Report.total_bytes`, `Report.route_bytes_counts`,
+  `Report::average_bytes`, `Report::largest_routes` and
+  `EndpointSummary.total_bytes`/`average_bytes`. Callers comparing against
+  integer literals need `L`-suffixed literals.
+- Records whose timestamp cannot be parsed still contribute to reports, using
+  their raw local hour as a fallback bucket rather than being discarded.
+
+### Tests
+
+- Regression coverage for the two acceptance findings: one same-instant log that
+  mixes `+0000`, `+0100`, `+0800`, `-0530` and `+0545` offsets must produce a
+  single UTC hour bucket, and byte fields of `1500000000`/`3000000000` bytes must
+  both parse and total correctly instead of turning negative.
+- Coverage for day-boundary rollover, UTC hour-prefix filtering, the
+  unparseable-timestamp fallback bucket, and `Report::merge` on 64-bit byte
+  totals.
+
 ## 0.4.1 - 2026-10-25
 
 ### Changed

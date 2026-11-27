@@ -1,6 +1,6 @@
 ///|
 test "parse combined log with quoted request and user agent" {
-  let record = parse_line(
+  let record = @moon-accesslog.parse_line(
     "127.0.0.1 - alice [10/Oct/2000:13:55:36 +0000] \"GET /index.html HTTP/1.1\" 200 2326 \"https://example.test/\" \"Mozilla/5.0 (X11; Linux x86_64)\"",
   )
   assert_true(record is Some(_))
@@ -18,16 +18,17 @@ test "parse combined log with quoted request and user agent" {
 
 ///|
 test "reject malformed access log lines" {
-  assert_true(parse_line("not a log") is None)
+  assert_true(@moon-accesslog.parse_line("not a log") is None)
   assert_true(
-    parse_line("127.0.0.1 - - [bad] \"GET / HTTP/1.1\" nope 10") is None,
+    @moon-accesslog.parse_line("127.0.0.1 - - [bad] \"GET / HTTP/1.1\" nope 10")
+    is None,
   )
 }
 
 ///|
 test "aggregate status method paths bytes and hours" {
   let source = "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /a HTTP/1.1\" 200 100\n127.0.0.2 - - [10/Oct/2000:13:56:36 +0000] \"GET /a HTTP/1.1\" 200 50\n127.0.0.1 - - [10/Oct/2000:14:01:00 +0000] \"POST /b HTTP/1.1\" 404 7\nbad line"
-  let report = analyze(source)
+  let report = @moon-accesslog.analyze(source)
   assert_eq(report.requests, 3)
   assert_eq(report.invalid_lines, 1)
   assert_eq(report.total_bytes, 157)
@@ -41,8 +42,89 @@ test "aggregate status method paths bytes and hours" {
 }
 
 ///|
+test "same instant in different offsets shares one UTC hour bucket" {
+  let source = "127.0.0.1 - - [10/Oct/2000:13:30:00 +0000] \"GET /a HTTP/1.1\" 200 1\n127.0.0.2 - - [10/Oct/2000:14:30:00 +0100] \"GET /b HTTP/1.1\" 200 2\n127.0.0.3 - - [10/Oct/2000:21:30:00 +0800] \"GET /c HTTP/1.1\" 200 3"
+  let report = @moon-accesslog.analyze(source)
+  assert_eq(report.requests, 3)
+  assert_eq(report.hourly_counts.get("10/Oct/2000:13:00"), Some(3))
+  assert_true(report.hourly_counts.get("10/Oct/2000:14:00") is None)
+  assert_true(report.hourly_counts.get("10/Oct/2000:22:00") is None)
+  let options = @moon-accesslog.AnalyzeOptions::new().with_hour_prefix(
+    Some("10/Oct/2000:13"),
+  )
+  assert_eq(@moon-accesslog.analyze_with_options(source, options).requests, 3)
+}
+
+///|
+test "UTC buckets roll over across day boundaries" {
+  let source = "127.0.0.1 - - [10/Oct/2000:23:30:00 +0000] \"GET /a HTTP/1.1\" 200 1\n127.0.0.2 - - [11/Oct/2000:00:30:00 +0100] \"GET /b HTTP/1.1\" 200 2"
+  let report = @moon-accesslog.analyze(source)
+  assert_eq(report.hourly_counts.get("10/Oct/2000:23:00"), Some(2))
+  assert_true(report.hourly_counts.get("11/Oct/2000:00:00") is None)
+}
+
+///|
+
+///|
+test "negative and half-hour offsets normalize into one UTC bucket" {
+  let source = "127.0.0.1 - - [10/Oct/2000:13:30:00 +0000] \"GET /a HTTP/1.1\" 200 1\n127.0.0.2 - - [10/Oct/2000:08:00:00 -0530] \"GET /b HTTP/1.1\" 200 2\n127.0.0.3 - - [10/Oct/2000:19:15:00 +0545] \"GET /c HTTP/1.1\" 200 3"
+  let report = @moon-accesslog.analyze(source)
+  assert_eq(report.requests, 3)
+  assert_eq(report.hourly_counts.get("10/Oct/2000:13:00"), Some(3))
+  assert_true(report.hourly_counts.get("10/Oct/2000:08:00") is None)
+  assert_true(report.hourly_counts.get("10/Oct/2000:19:00") is None)
+}
+
+///|
+test "unparseable timestamps still count and keep a fallback hour" {
+  let source = "127.0.0.1 - - [32/Foo/1800:07:08:09 +0000] \"GET /a HTTP/1.1\" 200 4000000000"
+  let report = @moon-accesslog.analyze(source)
+  assert_eq(report.requests, 1)
+  assert_eq(report.invalid_lines, 0)
+  assert_eq(report.total_bytes, 4_000_000_000L)
+  assert_eq(report.hourly_counts.get("32/Foo/1800:07:00"), Some(1))
+}
+
+///|
+test "byte counters use 64-bit arithmetic without rejecting large records" {
+  let big = @moon-accesslog.parse_line(
+    "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /big HTTP/1.1\" 200 3000000000",
+  )
+  match big {
+    Some(record) => assert_eq(record.bytes, 3_000_000_000L)
+    None => abort("expected 3 GB record to parse")
+  }
+  let source = "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /big HTTP/1.1\" 200 1500000000\n127.0.0.1 - - [10/Oct/2000:13:56:36 +0000] \"GET /big HTTP/1.1\" 200 1500000000\n127.0.0.2 - - [10/Oct/2000:13:57:36 +0000] \"GET /other HTTP/1.1\" 200 3000000000"
+  let report = @moon-accesslog.analyze(source)
+  assert_eq(report.requests, 3)
+  assert_eq(report.invalid_lines, 0)
+  assert_eq(report.total_bytes, 6_000_000_000L)
+  assert_eq(report.route_bytes_counts.get("/big"), Some(3_000_000_000L))
+  assert_eq(report.largest_routes(1)[0], ("/big", 3_000_000_000L))
+  assert_true(report.to_csv().contains("route_bytes,/big,3000000000\n"))
+  let summaries = report.endpoint_summaries(2)
+  assert_eq(summaries[0].total_bytes, 3_000_000_000L)
+  assert_eq(summaries[0].average_bytes, 1_500_000_000L)
+  assert_eq(report.average_bytes(), 2_000_000_000L)
+}
+
+///|
+test "byte totals remain positive beyond 32-bit signed range" {
+  let source = "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /a HTTP/1.1\" 200 3000000000\n127.0.0.2 - - [10/Oct/2000:13:56:36 +0000] \"GET /a HTTP/1.1\" 200 3000000000"
+  let report = @moon-accesslog.analyze(source)
+  assert_eq(report.requests, 2)
+  assert_eq(report.invalid_lines, 0)
+  assert_eq(report.total_bytes, 6_000_000_000L)
+  assert_eq(report.route_bytes_counts.get("/a"), Some(6_000_000_000L))
+  assert_eq(report.average_bytes(), 3_000_000_000L)
+  let merged = report.merge(@moon-accesslog.analyze(source))
+  assert_eq(merged.total_bytes, 12_000_000_000L)
+  assert_eq(merged.route_bytes_counts.get("/a"), Some(12_000_000_000L))
+}
+
+///|
 test "common format defaults optional fields" {
-  let record = parse_line(
+  let record = @moon-accesslog.parse_line(
     "192.0.2.1 - - [10/Oct/2000:13:55:36 +0000] \"HEAD /health HTTP/1.0\" 204 -",
   )
   match record {
@@ -57,7 +139,7 @@ test "common format defaults optional fields" {
 
 ///|
 test "render deterministic JSON with escaped keys" {
-  let report = analyze(
+  let report = @moon-accesslog.analyze(
     "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /quote-path HTTP/1.1\" 200 3",
   )
   let json = report.to_json()
@@ -70,7 +152,7 @@ test "render deterministic JSON with escaped keys" {
 
 ///|
 test "render CSV metrics with a header" {
-  let report = analyze(
+  let report = @moon-accesslog.analyze(
     "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /a HTTP/1.1\" 200 3",
   )
   let csv = report.to_csv()
@@ -81,7 +163,7 @@ test "render CSV metrics with a header" {
 
 ///|
 test "split request query from route and count both dimensions" {
-  let record = parse_line(
+  let record = @moon-accesslog.parse_line(
     "192.0.2.9 - - [10/Oct/2000:13:55:36 +0000] \"GET /search?q=moon&sort=new HTTP/1.1\" 200 12",
   )
   match record {
@@ -92,7 +174,7 @@ test "split request query from route and count both dimensions" {
     }
     None => abort("expected record")
   }
-  let report = analyze(
+  let report = @moon-accesslog.analyze(
     "192.0.2.9 - - [10/Oct/2000:13:55:36 +0000] \"GET /search?q=moon HTTP/1.1\" 200 12\n192.0.2.9 - - [10/Oct/2000:13:56:36 +0000] \"GET /search?q=bit HTTP/1.1\" 200 8",
   )
   assert_eq(report.path_counts.get("/search?q=moon"), Some(1))
@@ -102,14 +184,14 @@ test "split request query from route and count both dimensions" {
 ///|
 test "filter options count excluded valid records separately" {
   let source = "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /api/a HTTP/1.1\" 200 10\n127.0.0.2 - - [10/Oct/2000:13:56:36 +0000] \"POST /api/b HTTP/1.1\" 201 20\n127.0.0.1 - - [10/Oct/2000:13:57:36 +0000] \"GET /health HTTP/1.1\" 503 4\nbad line"
-  let options = AnalyzeOptions::from(
+  let options = @moon-accesslog.AnalyzeOptions::from(
     Some("GET"),
     Some("/api"),
     Some("127.0.0.1"),
     Some(200),
     Some(299),
   )
-  let report = analyze_with_options(source, options)
+  let report = @moon-accesslog.analyze_with_options(source, options)
   assert_eq(report.total_lines, 4)
   assert_eq(report.invalid_lines, 1)
   assert_eq(report.filtered_lines, 2)
@@ -123,13 +205,16 @@ test "incremental analyzer matches batch analysis" {
     "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /a HTTP/1.1\" 200 10", "127.0.0.2 - - [10/Oct/2000:14:01:36 +0000] \"POST /b HTTP/1.1\" 500 20",
     "not valid",
   ]
-  let options = AnalyzeOptions::new()
-  let incremental = Analyzer::new(options)
+  let options = @moon-accesslog.AnalyzeOptions::new()
+  let incremental = @moon-accesslog.Analyzer::new(options)
     .push(lines[0])
     .push(lines[1])
     .push(lines[2])
     .finish()
-  let batch = analyze_lines(lines, AnalyzeOptions::new())
+  let batch = @moon-accesslog.analyze_lines(
+    lines,
+    @moon-accesslog.AnalyzeOptions::new(),
+  )
   assert_eq(incremental.requests, batch.requests)
   assert_eq(incremental.invalid_lines, batch.invalid_lines)
   assert_eq(incremental.total_bytes, batch.total_bytes)
@@ -138,7 +223,7 @@ test "incremental analyzer matches batch analysis" {
 
 ///|
 test "status metrics and top results are deterministic" {
-  let report = analyze(
+  let report = @moon-accesslog.analyze(
     "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /z HTTP/1.1\" 200 1\n127.0.0.1 - - [10/Oct/2000:13:56:36 +0000] \"GET /a HTTP/1.1\" 404 2\n127.0.0.2 - - [10/Oct/2000:13:57:36 +0000] \"GET /a HTTP/1.1\" 503 3\n127.0.0.2 - - [10/Oct/2000:13:58:36 +0000] \"GET /z HTTP/1.1\" 301 4",
   )
   assert_eq(report.success_requests(), 2)
@@ -155,7 +240,7 @@ test "status metrics and top results are deterministic" {
 
 ///|
 test "machine outputs include filtering and health metrics" {
-  let report = analyze(
+  let report = @moon-accesslog.analyze(
     "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /a HTTP/1.1\" 200 3",
   )
   assert_true(report.to_json().contains("\"filtered_lines\":0"))
@@ -170,7 +255,7 @@ test "machine outputs include filtering and health metrics" {
 
 ///|
 test "parser accepts repeated request whitespace" {
-  let record = parse_line(
+  let record = @moon-accesslog.parse_line(
     "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET   /spaced   HTTP/1.1\" 200 1",
   )
   match record {
@@ -186,13 +271,13 @@ test "parser accepts repeated request whitespace" {
 ///|
 test "parser rejects unterminated fields" {
   assert_true(
-    parse_line(
+    @moon-accesslog.parse_line(
       "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /broken HTTP/1.1 200 1",
     )
     is None,
   )
   assert_true(
-    parse_line(
+    @moon-accesslog.parse_line(
       "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000 \"GET /broken HTTP/1.1\" 200 1",
     )
     is None,
@@ -201,10 +286,10 @@ test "parser rejects unterminated fields" {
 
 ///|
 test "reports merge without losing counters" {
-  let first = analyze(
+  let first = @moon-accesslog.analyze(
     "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /a HTTP/1.1\" 200 10\nbad",
   )
-  let second = analyze(
+  let second = @moon-accesslog.analyze(
     "127.0.0.2 - - [10/Oct/2000:14:01:36 +0000] \"POST /b HTTP/1.1\" 500 20",
   )
   let merged = first.merge(second)
@@ -218,7 +303,7 @@ test "reports merge without losing counters" {
 
 ///|
 test "health budget uses inclusive error percentage" {
-  let report = analyze(
+  let report = @moon-accesslog.analyze(
     "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /a HTTP/1.1\" 200 1\n127.0.0.1 - - [10/Oct/2000:13:56:36 +0000] \"GET /b HTTP/1.1\" 500 1",
   )
   assert_true(report.is_healthy(50))
@@ -228,8 +313,10 @@ test "health budget uses inclusive error percentage" {
 ///|
 test "hour prefix filter keeps matching UTC buckets" {
   let source = "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /a HTTP/1.1\" 200 1\n127.0.0.1 - - [10/Oct/2000:14:01:36 +0000] \"GET /b HTTP/1.1\" 200 2"
-  let options = AnalyzeOptions::new().with_hour_prefix(Some("10/Oct/2000:13"))
-  let report = analyze_with_options(source, options)
+  let options = @moon-accesslog.AnalyzeOptions::new().with_hour_prefix(
+    Some("10/Oct/2000:13"),
+  )
+  let report = @moon-accesslog.analyze_with_options(source, options)
   assert_eq(report.requests, 1)
   assert_eq(report.filtered_lines, 1)
   assert_eq(report.path_counts.get("/a"), Some(1))
@@ -238,19 +325,19 @@ test "hour prefix filter keeps matching UTC buckets" {
 ///|
 test "reject invalid status bytes and protocol" {
   assert_true(
-    parse_line(
+    @moon-accesslog.parse_line(
       "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /a FTP/1.0\" 200 1",
     )
     is None,
   )
   assert_true(
-    parse_line(
+    @moon-accesslog.parse_line(
       "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /a HTTP/1.1\" 99 1",
     )
     is None,
   )
   assert_true(
-    parse_line(
+    @moon-accesslog.parse_line(
       "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /a HTTP/1.1\" 200 -1",
     )
     is None,
@@ -259,7 +346,7 @@ test "reject invalid status bytes and protocol" {
 
 ///|
 test "collect observability dimensions" {
-  let report = analyze(
+  let report = @moon-accesslog.analyze(
     "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /search?q=moon&sort=new HTTP/1.1\" 200 10 \"https://example.test\" \"Mozilla/5.0\"\n127.0.0.2 - - [10/Oct/2000:13:56:36 +0000] \"POST /search?q=bit HTTP/2\" 500 20 \"-\" \"curl/8\"",
   )
   assert_eq(report.query_requests, 2)
@@ -273,7 +360,7 @@ test "collect observability dimensions" {
 
 ///|
 test "endpoint summaries retain route bytes and errors" {
-  let report = analyze(
+  let report = @moon-accesslog.analyze(
     "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /api/items HTTP/1.1\" 200 10\n127.0.0.1 - - [10/Oct/2000:13:56:36 +0000] \"GET /api/items HTTP/1.1\" 500 30\n127.0.0.1 - - [10/Oct/2000:13:57:36 +0000] \"GET /health HTTP/1.1\" 200 5",
   )
   let summaries = report.endpoint_summaries(2)
@@ -287,7 +374,7 @@ test "endpoint summaries retain route bytes and errors" {
 
 ///|
 test "findings identify server errors and malformed input" {
-  let report = analyze(
+  let report = @moon-accesslog.analyze(
     "bad line\n127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /a HTTP/1.1\" 500 1",
   )
   let findings = report.findings()
@@ -302,7 +389,7 @@ test "findings identify server errors and malformed input" {
 
 ///|
 test "request class and route depth metrics are stable" {
-  let report = analyze(
+  let report = @moon-accesslog.analyze(
     "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET / HTTP/1.1\" 200 1\n127.0.0.1 - - [10/Oct/2000:13:56:36 +0000] \"GET /a/b HTTP/1.1\" 302 1\n127.0.0.1 - - [10/Oct/2000:13:57:36 +0000] \"GET /a/b HTTP/1.1\" 404 1",
   )
   assert_eq(report.request_class_counts().get("success"), Some(1))
@@ -315,7 +402,7 @@ test "request class and route depth metrics are stable" {
 
 ///|
 test "service objectives and route budgets are deterministic" {
-  let report = analyze(
+  let report = @moon-accesslog.analyze(
     "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /a HTTP/1.1\" 200 10\n127.0.0.1 - - [10/Oct/2000:13:56:36 +0000] \"GET /a HTTP/1.1\" 500 20\n127.0.0.1 - - [10/Oct/2000:13:57:36 +0000] \"GET /b HTTP/1.1\" 404 30",
   )
   let snapshot = report.slo_snapshot()
@@ -330,7 +417,7 @@ test "service objectives and route budgets are deterministic" {
 
 ///|
 test "operational exports expose stable top-level metrics" {
-  let report = analyze(
+  let report = @moon-accesslog.analyze(
     "127.0.0.1 - - [10/Oct/2000:13:55:36 +0000] \"GET /a HTTP/1.1\" 200 10",
   )
   assert_true(report.to_env("web.api").contains("WEB_API_REQUESTS=1"))

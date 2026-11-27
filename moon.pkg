@@ -1,8 +1,3 @@
 import {
   "moonbitlang/core/string",
-  "moonbitlang/core/strconv",
 }
-
-import {
-  "moonbitlang/core/test",
-} for "test"

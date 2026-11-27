@@ -85,6 +85,21 @@ when the analyzed report exceeds that budget, making it suitable for CI gates.
 hour or day prefix using the native access-log timestamp format, which makes
 repeatable time-window checks possible without locale or timezone dependencies.
 
+Hour aggregation is timezone-safe. Each timestamp is parsed together with its
+numeric offset and converted to UTC before it is bucketed, so `13:30:00 +0000`,
+`14:30:00 +0100` and `21:30:00 +0800` all land in the same `13:00` bucket. Hour
+prefixes are matched against the UTC-normalized timestamp for the same reason,
+and buckets roll over correctly across day, month and year boundaries. Reports
+label this dimension `Requests by hour (UTC)` and `utc_hour`. Timestamps that
+cannot be parsed keep their raw local hour so their records are still counted.
+
+Byte counters are 64-bit. `AccessRecord.bytes`, `Report.total_bytes`,
+`Report.route_bytes_counts`, `Report::average_bytes`, `Report::largest_routes`
+and `EndpointSummary.total_bytes`/`average_bytes` are `Int64`, so a single
+multi-gigabyte response is accepted instead of rejected, and totals far above
+`2^31 - 1` bytes stay correct. Library callers should compare or assign with
+`L`-suffixed literals such as `3_000_000_000L`.
+
 Filtering is available without changing the source data. The CLI accepts
 `--method`, `--path-prefix`, `--address`, `--status-min` and `--status-max`;
 filtered valid records are reported separately as `filtered_lines`. The library
@@ -121,7 +136,9 @@ moon build --target native
 The test suite covers malformed records, quoted fields, query/route handling,
 filter accounting, deterministic output ordering, incremental analysis and
 status health metrics, time-prefix filtering, malformed-field rejection and
-operational exporter output.
+operational exporter output, plus regression coverage for UTC hour normalization
+across offsets and day boundaries and for byte totals above the 32-bit signed
+range.
 
 ## License
 
